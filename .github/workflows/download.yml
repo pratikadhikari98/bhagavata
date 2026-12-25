@@ -42,9 +42,18 @@ jobs:
 
           def get(path):
               req = urllib.request.Request(API + path, headers={"User-Agent": "pratik-educational-site"})
-              with urllib.request.urlopen(req, timeout=60) as r:
-                  data = json.load(r)
-              time.sleep(1)  # go easy on their server
+              for wait in (60, 300, None):
+                  try:
+                      with urllib.request.urlopen(req, timeout=60) as r:
+                          data = json.load(r)
+                      break
+                  except Exception as e:
+                      # server is busy or erroring: back off instead of hammering it
+                      if wait is None:
+                          sys.exit(f"Stopping, server keeps failing: {e}")
+                      print("error:", e, "- waiting", wait, "seconds", flush=True)
+                      time.sleep(wait)
+              time.sleep(5)  # go easy on their server
               return data
 
           def save(name, data):
