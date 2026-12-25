@@ -1,0 +1,65 @@
+name: Download chapter
+on:
+  workflow_dispatch:
+    inputs:
+      canto:
+        description: "Canto (1-12)"
+        required: true
+        default: "1"
+      chapter:
+        description: "Chapter"
+        required: true
+        default: "2"
+permissions:
+  contents: write
+jobs:
+  download:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download
+        env:
+          C: ${{ inputs.canto }}
+          H: ${{ inputs.chapter }}
+        run: |
+          python3 - <<'PY'
+          import json, os, time, urllib.request
+
+          API = "https://vislesaka-backend-v8-50046428865.development.catalystappsail.in/api/v1"
+          SKIP = {"Purport To Purport", "Mādhava Śarma Notes", "Bhaktivedānta Bhāṣyam", "noṭsa"}
+          c, h = int(os.environ["C"]), int(os.environ["H"])
+
+          def get(path):
+              req = urllib.request.Request(API + path, headers={"User-Agent": "pratik-educational-site"})
+              with urllib.request.urlopen(req, timeout=60) as r:
+                  data = json.load(r)
+              time.sleep(2)  # go easy on their server
+              return data
+
+          def save(name, data):
+              with open(name, "w", encoding="utf-8") as f:
+                  json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+
+          def work(w):
+              return {"name": w["name"], "author": w.get("author"),
+                      "texts": {"3": (w.get("texts") or {}).get("3", "")},
+                      "subCommentaries": [work(x) for x in w.get("subCommentaries") or [] if x["name"] not in SKIP]}
+
+          chapter = get(f"/cantos/{c}/chapters/{h}")
+          save(f"{c}-{h}.json", chapter)
+          for v in chapter["verses"]:
+              n = v["verseNo"]
+              d = get(f"/cantos/{c}/chapters/{h}/verses/{n}/full")
+              save(f"full-{c}-{h}-{n}.json", {
+                  "proseOrder": {"3": (d.get("proseOrder") or {}).get("3", "")},
+                  "grammar": d.get("grammar") or {},
+                  "commentaries": [{"works": [work(w) for w in x["works"] if w["name"] not in SKIP]}
+                                   for x in d.get("commentaries") or []]})
+              print("saved", n)
+          PY
+      - name: Commit
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add *.json
+          git diff --cached --quiet || (git commit -m "Add chapter data" && git push)
