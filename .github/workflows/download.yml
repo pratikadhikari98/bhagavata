@@ -25,10 +25,10 @@ jobs:
           H: ${{ inputs.chapter }}
         run: |
           python3 - <<'PY'
-          import json, os, subprocess, sys, time, urllib.request
+          import ast, json, os, subprocess, sys, time, urllib.request
 
           API = "https://vislesaka-backend-v8-50046428865.development.catalystappsail.in/api/v1"
-          SKIP = {"Purport To Purport", "Mādhava Śarma Notes", "Bhaktivedānta Bhāṣyam", "noṭsa"}
+          SKIP = set()
           c, one = int(os.environ["C"]), os.environ["H"].strip()
           COUNTS = [19, 10, 33, 31, 26, 19, 15, 24, 24, 90, 31, 13]  # chapters per canto
 
@@ -45,23 +45,42 @@ jobs:
 
           def work(w):
               return {"name": w["name"], "author": w.get("author"),
-                      "texts": {"3": (w.get("texts") or {}).get("3", "")},
+                      "texts": {k: (w.get("texts") or {}).get(k, "") for k in (("1",) if w["name"] == "Bhaktivedānta Bhāṣyam" else ("3",))},
+                      "translations": [{k: t.get(k) for k in ("translator", "languageName", "text")}
+                                       for t in w.get("translations") or [] if t.get("languageName") != "Telugu"],
                       "subCommentaries": [work(x) for x in w.get("subCommentaries") or [] if x["name"] not in SKIP]}
+
+          def verse_translations(d):
+              out = []
+              for t in d.get("translations") or []:
+                  if t.get("languageName") == "Telugu":
+                      continue
+                  editions = t.get("editions") or []
+                  if isinstance(editions, str):
+                      editions = ast.literal_eval(editions)
+                  out += [{"languageName": t["languageName"], "author": e.get("author"), "text": e.get("text")}
+                          for e in editions]
+              return out
 
           def fetch_chapter(h):
               chapter = get(f"/cantos/{c}/chapters/{h}")
               for v in chapter["verses"]:
                   n = v["verseNo"]
                   name = f"full-{c}-{h}-{n}.json"
-                  if os.path.exists(name) and not one:
+                  if not one and os.path.exists(name) and '"v":5' in open(name, encoding="utf-8").read(20):
                       continue
                   d = get(f"/cantos/{c}/chapters/{h}/verses/{n}/full")
                   save(name, {
+                      "v": 5,
+                      "words": [{"devanagari": x.get("devanagari"), "meaning": x.get("meaning")} for x in d.get("words") or []],
+                      "translations": verse_translations(d),
                       "proseOrder": {"3": (d.get("proseOrder") or {}).get("3", "")},
                       "grammar": d.get("grammar") or {},
                       "commentaries": [{"works": [work(w) for w in x["works"] if w["name"] not in SKIP]}
                                        for x in d.get("commentaries") or []]})
                   print("saved", h, n, flush=True)
+              for v in chapter["verses"]:
+                  v.pop("teluguText", None)
               save(f"{c}-{h}.json", chapter)
 
           def git(*args):
