@@ -1,4 +1,4 @@
-name: Download chapter
+name: Download data
 on:
   workflow_dispatch:
     inputs:
@@ -7,11 +7,13 @@ on:
         required: true
         default: "1"
       chapter:
-        description: "Chapter"
-        required: true
-        default: "2"
+        description: "Chapter (leave empty for the whole canto)"
+        required: false
+        default: ""
 permissions:
   contents: write
+  pages: write
+concurrency: download-data
 jobs:
   download:
     runs-on: ubuntu-latest
@@ -23,17 +25,18 @@ jobs:
           H: ${{ inputs.chapter }}
         run: |
           python3 - <<'PY'
-          import json, os, time, urllib.request
+          import json, os, subprocess, sys, time, urllib.request
 
           API = "https://vislesaka-backend-v8-50046428865.development.catalystappsail.in/api/v1"
           SKIP = {"Purport To Purport", "Mādhava Śarma Notes", "Bhaktivedānta Bhāṣyam", "noṭsa"}
-          c, h = int(os.environ["C"]), int(os.environ["H"])
+          c, one = int(os.environ["C"]), os.environ["H"].strip()
+          COUNTS = [19, 10, 33, 31, 26, 19, 15, 24, 24, 90, 31, 13]  # chapters per canto
 
           def get(path):
               req = urllib.request.Request(API + path, headers={"User-Agent": "pratik-educational-site"})
               with urllib.request.urlopen(req, timeout=60) as r:
                   data = json.load(r)
-              time.sleep(2)  # go easy on their server
+              time.sleep(1)  # go easy on their server
               return data
 
           def save(name, data):
@@ -45,21 +48,45 @@ jobs:
                       "texts": {"3": (w.get("texts") or {}).get("3", "")},
                       "subCommentaries": [work(x) for x in w.get("subCommentaries") or [] if x["name"] not in SKIP]}
 
-          chapter = get(f"/cantos/{c}/chapters/{h}")
-          save(f"{c}-{h}.json", chapter)
-          for v in chapter["verses"]:
-              n = v["verseNo"]
-              d = get(f"/cantos/{c}/chapters/{h}/verses/{n}/full")
-              save(f"full-{c}-{h}-{n}.json", {
-                  "proseOrder": {"3": (d.get("proseOrder") or {}).get("3", "")},
-                  "grammar": d.get("grammar") or {},
-                  "commentaries": [{"works": [work(w) for w in x["works"] if w["name"] not in SKIP]}
-                                   for x in d.get("commentaries") or []]})
-              print("saved", n)
+          def fetch_chapter(h):
+              chapter = get(f"/cantos/{c}/chapters/{h}")
+              for v in chapter["verses"]:
+                  n = v["verseNo"]
+                  name = f"full-{c}-{h}-{n}.json"
+                  if os.path.exists(name) and not one:
+                      continue
+                  d = get(f"/cantos/{c}/chapters/{h}/verses/{n}/full")
+                  save(name, {
+                      "proseOrder": {"3": (d.get("proseOrder") or {}).get("3", "")},
+                      "grammar": d.get("grammar") or {},
+                      "commentaries": [{"works": [work(w) for w in x["works"] if w["name"] not in SKIP]}
+                                       for x in d.get("commentaries") or []]})
+                  print("saved", h, n, flush=True)
+              save(f"{c}-{h}.json", chapter)
+
+          def git(*args):
+              subprocess.run(["git", *args], check=True)
+
+          git("config", "user.name", "github-actions")
+          git("config", "user.email", "github-actions@users.noreply.github.com")
+          failed = []
+          for h in ([int(one)] if one else range(1, COUNTS[c - 1] + 1)):
+              try:
+                  fetch_chapter(h)
+              except Exception as e:
+                  print("chapter", h, "failed:", e, flush=True)
+                  failed.append(h)
+              # commit after every chapter so finished work is never lost
+              git("add", "-A", "--", "*.json")
+              if subprocess.run(["git", "diff", "--cached", "--quiet"]).returncode:
+                  git("commit", "-m", f"Add data {c}.{h}")
+                  git("pull", "--rebase")
+                  git("push")
+          if failed:
+              sys.exit(f"Failed chapters: {failed}. Run the workflow again.")
           PY
-      - name: Commit
-        run: |
-          git config user.name "github-actions"
-          git config user.email "github-actions@users.noreply.github.com"
-          git add *.json
-          git diff --cached --quiet || (git commit -m "Add chapter data" && git push)
+      - name: Update website
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds"
