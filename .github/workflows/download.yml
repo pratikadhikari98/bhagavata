@@ -53,7 +53,7 @@ jobs:
                           sys.exit(f"Stopping, server keeps failing: {e}")
                       print("error:", e, "- waiting", wait, "seconds", flush=True)
                       time.sleep(wait)
-              time.sleep(5)  # go easy on their server
+              time.sleep(1)  # go easy on their server
               return data
 
           def save(name, data):
