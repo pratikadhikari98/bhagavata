@@ -65,6 +65,16 @@ const LANG = { English: "English translation", Hindi: "हिन्दी अन
 const label = (language, who) => (LANG[language] || language) + " (" + who + ")";
 let verses = [], latest = 0;
 
+// Some Hindi translations in the source begin by repeating the Sanskrit original.
+// Drop leading lines until the first line that has ordinary Hindi words.
+const HINDI = /(^|[\s"'(\[—-])(है|हैं|था|थे|होता|होती|का|की|के|को|में|और|लिए|यह|यहाँ|वह|वे|इस|उस|करते|हुए|गया|कहते)(?=$|[\s,।.?!:;"')\]—-])/;
+function hindiOnly(text) {
+  const lines = text.split("\n");
+  const start = lines.findIndex(line => HINDI.test(line));
+  return start < 0 ? "" : lines.slice(start).join("\n");
+}
+const trText = t => t.languageName === "Hindi" ? hindiOnly(clean(t.text)) : clean(t.text);
+
 function box(title, ...children) {
   const d = document.createElement("details"), s = document.createElement("summary");
   s.textContent = title;
@@ -106,9 +116,9 @@ function tika(v) {
       const add = w => {
         const text = clean(w.texts?.["3"] || w.texts?.["1"]);
                 if ((text || w.translations?.length) && !SKIP.includes(w.name)) {
-          const tr = (w.translations || []).filter(t => t.languageName !== "Telugu").map(t => box(
+          const tr = (w.translations || []).filter(t => t.languageName !== "Telugu" && trText(t)).map(t => box(
             label(t.languageName, t.translator),
-            para(clean(t.text))));
+            para(trText(t))));
           out.push(box(`${w.name} — ${w.author}`, para(text), ...tr));
         }
         (w.subCommentaries || []).forEach(add);
